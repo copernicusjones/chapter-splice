@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chapter Splice · Fix YouTube timestamps after cuts</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1090px;padding:4vw;color:#172f30;background:#f7f6ef;font:16px/1.5 system-ui}header,footer,.row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}header,footer{font: bold 12px monospace;letter-spacing:1px}header{border-bottom:1px solid #bac5bd;padding-bottom:20px}b{color:#09715f}h1{font-size:clamp(36px,5vw,68px);letter-spacing:-.055em;line-height:1.04;margin:42px 0 12px}p{margin:0 0 22px}main{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:28px 0}section{min-width:0;background:white;border:1px solid #dddeda;border-radius:20px;padding:24px}section+section{background:#113b39;color:white}label,h2{display:block;font-size:17px;font-weight:700;margin:0}textarea,input{width:100%;font:15px/1.65 monospace;border:1px solid #b6c6c1;border-radius:9px;padding:10px;color:inherit;background:transparent;margin:8px 0 14px}textarea{resize:vertical}input{max-width:120px;margin:0}button,a{font:600 14px system-ui;color:inherit;cursor:pointer}button{border:0;background:#cef585;color:#113b39;border-radius:30px;padding:11px 18px}button:disabled{opacity:.45;cursor:default}#demo{background:#eff3ed;padding:7px 13px}small{display:block;font-size:14px;margin:6px 0}#result{color:white;border-color:#527675}#note{color:#cef585;white-space:pre-line;margin:16px 0}footer{letter-spacing:0;font-weight:400;padding-bottom:22px}@media(max-width:720px){main{grid-template-columns:1fr}section{padding:16px}}
+</style>
+<header><span>◩ &nbsp; JASPER REED STUDIO</span><b>CHAPTER SPLICE / 01</b></header>
+<h1>Cut the video.<br><b>Keep your chapters in sync.</b></h1>
+<p>Paste your YouTube chapters and list the sections you removed. Everything stays in this browser.</p>
+<main><section>
+<div class="row"><label for="chap">Original chapters</label><button id="demo">Load example</button></div>
+<textarea id="chap" rows="6" placeholder="00:00 Introduction&#10;01:00 First take&#10;02:00 Final edit" spellcheck="false"></textarea>
+<label for="cuts">Removed sections</label><small>One range per line, using the original timeline. Use M:SS or H:MM:SS.</small>
+<textarea id="cuts" rows="3" placeholder="01:50 - 02:20"></textarea>
+<div class="row"><label for="duration">Original video length</label><input id="duration" placeholder="Optional"></div>
+</section><section>
+<h2>Updated chapters</h2><small id="stats">Ready for your timestamps</small>
+<textarea id="result" readonly rows="8" aria-label="Updated chapters"></textarea>
+<div class="row"><button id="copy">Copy chapters</button><button id="save">Save .txt</button></div>
+<div id="note" role="status"></div>
+<small>Markers inside a cut are dropped. When trimming the opening, the chapter playing at the new start becomes 00:00. Review titles before publishing.</small>
+</section></main>
+<footer><span>Offline ready · Save this page as HTML</span><a href="https://support.google.com/youtube/answer/9884579?hl=en">YouTube chapter guidelines ↗</a></footer>
+<script>
+const el=id=>document.getElementById(id), [chap,cuts,duration,result,stats,note,copy,save]=['chap','cuts','duration','result','stats','note','copy','save'].map(el);
+function time(s){
+ if(!/^(?:\d{1,5}:)?\d{1,5}:[0-5]\d$/.test(s)||s.split(':').length===3&& !/:([0-5]\d):/.test(s))throw Error('Check timestamp '+s);
+ return s.split(':').reduce((a,b)=>60*a+Number(b),0)
+}
+const fmt=t=>[...(t>=3600?[Math.floor(t/3600)]:[]),Math.floor(t/60)%60,t%60].map(n=>String(n).padStart(2,'0')).join(':');
+const lines=s=>s.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+function update(){
+ copy.disabled=save.disabled=true;result.value=note.textContent='';stats.textContent='Ready for your timestamps';
+ if(!chap.value.trim())return;
+ try{
+ const end=duration.value.trim()?time(duration.value.trim()):Infinity;
+ let prev=-1;
+ const markers=lines(chap.value).map((l,i)=>{
+ const m=l.match(/^(\S+)\s+(.+)$/);if(!m)throw Error('Add a timestamp and title on chapter line '+(i+1));
+ const t=time(m[1]);if(t<=prev||t>=end||(!i&&t))throw Error('Start at 00:00 and keep chapters in ascending order before the video ends. Check line '+(i+1));prev=t;return [t,m[2]]});
+ const ranges=lines(cuts.value).map((l,i)=>{
+ const pair=l.split(/\s*[-–—]\s*/);if(pair.length!==2)throw Error('Check cut '+(i+1));
+ const [a,b]=pair.map(time);if(b<=a||b>end)throw Error('Check start, end and video length for cut '+(i+1));return [a,b]}).sort((a,b)=>a[0]-b[0]);
+ const merged=[];for(const [a,b] of ranges){let last=merged.at(-1);if(last&&a<=last[1])last[1]=Math.max(last[1],b);else merged.push([a,b])}
+ let removed=0,j=0;const out=[],warnings=[];
+ const start=merged[0]?.[0]===0?merged[0][1]:0;
+ if(start===end)throw Error('Cuts remove the whole video.');
+ for(const [t,title] of markers){
+ if(t<=start){out[0]=[0,title];continue}
+ while(j<merged.length&&merged[j][1]<=t){removed+=merged[j][1]-merged[j][0];j++}
+ if(j<merged.length&&t>=merged[j][0])continue;
+ out.push([t-removed,title])
+ }
+ const total=merged.reduce((sum,[a,b])=>sum+b-a,0);
+ if(out.length<3)warnings.push('YouTube needs at least three chapters.');
+ out.forEach(([t,title],i)=>{if((out[i+1]?.[0]??end-total)-t<10)warnings.push(fmt(t)+' · '+title+' is shorter than 10 seconds.')});
+ result.value=out.map(([t,title])=>fmt(t)+' '+title).join('\n');
+ stats.textContent=out.length+' chapters · '+fmt(total)+' removed · '+(markers.length-out.length)+' markers dropped';
+ if(!warnings.length)warnings.push('Spacing checks passed.');
+ warnings.push(isFinite(end)?'New length '+fmt(end-total):'Enter video length to check the last chapter.');
+ note.textContent=warnings.join('\n');copy.disabled=save.disabled=false;
+ }catch(e){note.textContent=e.message}
+}
+el('demo').onclick=()=>{chap.value='00:00 Intro\n01:00 Set the lights\n02:00 Outtakes\n04:00 Color grade\n05:15 Export';cuts.value='01:50 - 02:20';duration.value='06:00';update()};
+document.addEventListener('input',update);update();
+copy.onclick=async()=>{try{await navigator.clipboard.writeText(result.value);copy.textContent='Copied!';setTimeout(()=>copy.textContent='Copy chapters',1500)}catch{result.select();note.textContent='Selected. Use your device’s Copy command.'}};
+save.onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([result.value],{type:'text/plain;charset=utf-8'}));a.download='chapters.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)};
+</script></html>
